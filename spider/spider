@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+import os
+from urllib.parse import urljoin, urldefrag, urlparse
+import argparse
+import requests
+import bs4
+
+parser = argparse.ArgumentParser(
+	prog="Spider",
+	description="A simple webcrawler that gather images"
+)
+
+LOGO = """
+ ||  ||  
+ \\\\()// 
+//(__)\\\\
+||    ||
+"""
+FILE_EXTENSIONS= {"png", "jpg", "jpeg", "bmp"}
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+}
+
+# Setting up arguments for the program
+parser.add_argument('-r', '--recursive', default=False,
+                    action='store_true')
+parser.add_argument('-l', '--depth', type=int, default=5,
+                    help="Define the depth of the recursive gathering")
+parser.add_argument('-p', '--path', type=str, default="./data/",
+                    help="Path of the gathering")
+parser.add_argument('url')
+
+def check_path(path: str) -> None:
+	if not path.endswith("/"):
+		parser.error("Error: Path must end with a '/'")
+	if not os.path.exists(path):
+		try:
+			os.makedirs(path)
+		except OSError as error:
+			parser.error(f"Error: {error}")
+	if not os.access(path, os.W_OK):
+		parser.error("Error: No write permission for the specified path")
+	if os.path.isfile(path):
+		parser.error("Error: A file exists at the specified path, cannot overwrite it")
+
+def check_args(args) -> None:
+	if args.depth < 0:
+		parser.error("Error: Cannot be a negative value")
+	try:
+		result = urlparse(args.url)
+		if not result.netloc or result.scheme not in ("http", "https"):
+			parser.error("Error: Wrongly formated URL")
+	except (ValueError) as error:
+		parser.error(f"Error: {error}")
+
+	check_path(args.path)
+
+def normalize_url(base_url: str, link: str) -> str | None:
+    if not link:
+        return None
+    full_url = urljoin(base_url, link.strip())
+    clean_url, _ = urldefrag(full_url)
+    parsed = urlparse(clean_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    return clean_url
+
+def extract_images(images, args, known_images: dict[int, str]) -> None:
+	for image in images:
+		src = image.get('src')
+		if not src:
+			continue
+		image_url = normalize_url(args.url, src)
+		if not image_url:
+			continue
+		image_extension = os.path.splitext(image_url)[1][1:].lower()
+		if image_extension not in FILE_EXTENSIONS:
+			continue
+		image_hash = hash(image_url)
+		if image_hash in known_images:
+			continue
+		try:
+			response = requests.get(image_url, headers=HEADERS, timeout=5)
+			if response.status_code == 200:
+				image_path = os.path.join(args.path, f"{image_hash}.{image_extension}")
+				with open(image_path, 'wb') as f:
+					f.write(response.content)
+				known_images[image_hash] = image_url
+				print(f"Downloaded: {image_url} -> {image_path}")
+			else:
+				print(f"Failed to download {image_url}: Status code {response.status_code}")
+		except requests.RequestException as e:
+			print(f"Error downloading {image_url}: {e}")
+
+def start_crawler(args) -> None:
+	print("Beginning of the crawling")
+	known_site: dict[str, int] = {}
+	known_images: dict[int, str] = {}
+
+	def crawl(url: str, depth: int) -> None:
+		if depth == args.depth:
+			return
+		if url in known_site and known_site[url] < depth:
+			return
+
+		request = requests.get(url, headers=HEADERS, timeout=5)
+		if request.status_code != 200:
+			print(f"Error: {request.status_code} for {url}")
+			return
+
+		known_site[url] = depth
+
+		soup = bs4.BeautifulSoup(request.text, 'html.parser')
+		images = soup.find_all('img')
+		extract_images(images, args, known_images)
+
+		links = soup.find_all('a', href=True)
+		for link in links:
+			href = normalize_url(args.url, link.get('href'))
+			if href and href not in known_site and args.recursive:
+				crawl(href, depth + 1)
+
+	crawl(args.url, 0)
+
+
+def main() -> None:
+	print(LOGO)
+	args = parser.parse_args()
+	check_args(args)
+	start_crawler(args)
+
+
+if __name__ == '__main__':
+	main()
