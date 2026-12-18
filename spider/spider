@@ -32,26 +32,26 @@ parser.add_argument('url')
 
 def check_path(path: str) -> None:
 	if not path.endswith("/"):
-		parser.error("Error: Path must end with a '/'")
+		parser.error("[!] Error: Path must end with a '/'")
 	if not os.path.exists(path):
 		try:
 			os.makedirs(path)
 		except OSError as error:
-			parser.error(f"Error: {error}")
+			parser.error(f"[!] Error: {error}")
 	if not os.access(path, os.W_OK):
-		parser.error("Error: No write permission for the specified path")
+		parser.error("[!] Error: No write permission for the specified path")
 	if os.path.isfile(path):
-		parser.error("Error: A file exists at the specified path, cannot overwrite it")
+		parser.error("[!] Error: A file exists at the specified path, cannot overwrite it")
 
 def check_args(args) -> None:
 	if args.depth < 0:
-		parser.error("Error: Cannot be a negative value")
+		parser.error("[!] Error: Cannot be a negative value")
 	try:
 		result = urlparse(args.url)
 		if not result.netloc or result.scheme not in ("http", "https"):
-			parser.error("Error: Wrongly formated URL")
+			parser.error("[!] Error: Wrongly formated URL")
 	except (ValueError) as error:
-		parser.error(f"Error: {error}")
+		parser.error(f"[!] Error: {error}")
 
 	check_path(args.path)
 
@@ -86,14 +86,13 @@ def extract_images(images, args, known_images: dict[int, str]) -> None:
 				with open(image_path, 'wb') as f:
 					f.write(response.content)
 				known_images[image_hash] = image_url
-				print(f"Downloaded: {image_url} -> {image_path}")
+				print(f"[+] Downloaded: {image_url} -> {image_path}")
 			else:
-				print(f"Failed to download {image_url}: Status code {response.status_code}")
+				print(f"[!] Failed to download {image_url}: Status code {response.status_code}")
 		except requests.RequestException as e:
-			print(f"Error downloading {image_url}: {e}")
+			print(f"[!] Error downloading {image_url}: {e}")
 
 def start_crawler(args) -> None:
-	print("Beginning of the crawling")
 	known_site: dict[str, int] = {}
 	known_images: dict[int, str] = {}
 
@@ -105,7 +104,7 @@ def start_crawler(args) -> None:
 
 		request = requests.get(url, headers=HEADERS, timeout=5)
 		if request.status_code != 200:
-			print(f"Error: {request.status_code} for {url}")
+			print(f"[!] Error: {request.status_code} for {url}")
 			return
 
 		known_site[url] = depth
@@ -118,6 +117,7 @@ def start_crawler(args) -> None:
 		for link in links:
 			href = normalize_url(args.url, link.get('href'))
 			if href and href not in known_site and args.recursive:
+				print(f"[*] Crawling: {href} at depth {depth + 1}")
 				crawl(href, depth + 1)
 
 	crawl(args.url, 0)
@@ -131,4 +131,9 @@ def main() -> None:
 
 
 if __name__ == '__main__':
-	main()
+	try:
+		main()
+	except KeyboardInterrupt:
+		print("\n[!] Interrupted by user")
+	except Exception as e:
+		print(f"[!] Error: {e}")
